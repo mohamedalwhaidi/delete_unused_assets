@@ -10,7 +10,9 @@ import 'dart_strings.dart';
 import 'inventory.dart';
 import 'matcher.dart';
 import 'model.dart';
+import 'packages.dart';
 import 'project.dart';
+import 'runtime_paths.dart';
 import 'source_files.dart';
 
 /// Finds out which assets of the Flutter project in [directory] are used.
@@ -87,6 +89,12 @@ class _Scanner {
   /// The code of each Dart file, for [_findEscape].
   final Map<String, List<List<DartToken>>> _code = {};
 
+  final RuntimePaths _runtimePaths = RuntimePaths();
+
+  /// Evidence that concerns every asset with one of the extensions, or every
+  /// asset at all if they are null.
+  final List<(Set<String>? extensions, Evidence)> _fromData = [];
+
   bool _isApp = false;
 
   /// The directories of the local packages, by name.
@@ -131,6 +139,12 @@ class _Scanner {
     _protectLinkTargets(sources.linkTargets);
     _dartFiles.forEach(_scanDart);
     _indexes.forEach(_resolveIndex);
+    _findRuntimePaths();
+    final packages = PackageSearch(project, inventory.candidates.values)
+      ..run(project.sourceRoots);
+    packages.found.forEach(
+      (candidate, evidence) => _possible.putIfAbsent(candidate, () => evidence),
+    );
 
     final isLibrary =
         !_isApp && (project.isPublishable || project.workspaceRoot == null);
@@ -149,7 +163,7 @@ class _Scanner {
       projectPath: project.root,
       assets: assets,
       sourceCount: sources.files.length,
-      notes: inventory.notes,
+      notes: [...inventory.notes, ?packages.note],
       problems: problems,
     );
   }
@@ -236,7 +250,10 @@ class _Scanner {
     } else if (_used[candidate] case final found?) {
       status = AssetStatus.used;
       evidence = found;
-    } else if (candidate.protection ?? _possible[candidate] ?? _everything
+    } else if (candidate.protection ??
+            _possible[candidate] ??
+            _everything ??
+            _dataFor(candidate)
         case final found?) {
       status = AssetStatus.uncertain;
       evidence = found;
@@ -250,6 +267,30 @@ class _Scanner {
       evidence: evidence,
       pubspecEntries: candidate.pubspecEntries,
     );
+  }
+
+  Evidence? _dataFor(Candidate candidate) {
+    final extension = p.posix.extension(candidate.path).toLowerCase();
+    for (final (extensions, evidence) in _fromData) {
+      if (extensions == null || extensions.contains(extension)) return evidence;
+    }
+    return null;
+  }
+
+  void _findRuntimePaths() {
+    final lines = {for (final file in _dartFiles) file.display: file.lines};
+    for (final path in _runtimePaths.find()) {
+      _fromData.add((
+        path.extensions,
+        Evidence(
+          'may be named by data that is read at run time, such as JSON from a '
+          'server',
+          file: path.file,
+          line: lines[path.file]!.at(path.offset),
+          source: path.source,
+        ),
+      ));
+    }
   }
 
   String _display(String path) => toRelativePosix(path, project.root);
@@ -385,6 +426,13 @@ class _Scanner {
     _code[display] = tokens.sequences;
     // A test that reads the manifest does not use what is in it.
     final isTest = p.posix.split(display).any(_testDirectories.contains);
+    if (!isTest) {
+      _runtimePaths.addFile(
+        display,
+        tokens.sequences.first,
+        isIgnored: staticOnly,
+      );
+    }
     _collectIdentifiers(
       path,
       display,

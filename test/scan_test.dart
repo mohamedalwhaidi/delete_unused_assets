@@ -933,6 +933,331 @@ part of 'library.dart';
     }, testOn: '!windows');
   });
 
+  group('a path that comes from data', () {
+    const load = 'Widget build() => Image.asset(item.icon);';
+    const sources = {
+      'looked up right there': "var a = Image.asset(json['icon']);",
+      'cast': "var a = Image.asset(json['icon'] as String);",
+      'with a fallback':
+          "var a = Image.asset(json['icon'] ?? 'other/control.webp');",
+      'in a condition': "var a = Image.asset(ok ? json['icon'] : b);",
+      'with a key that is a constant':
+          'var a = Image.asset(json[Keys.icon] as String);',
+      'from a getter': "var a = Image.asset(prefs.getString('icon')!);",
+      'from a typed getter': "var a = Image.asset(doc.get<String>('icon'));",
+      'through a model': '''
+class Item {
+  const Item({required this.icon});
+  factory Item.fromJson(Map<String, dynamic> json) =>
+      Item(icon: json['icon'] as String);
+  final String icon;
+}
+$load''',
+      'through a positional parameter': '''
+class Item {
+  Item(this.id, this.icon);
+  factory Item.of(Map<String, dynamic> m) => Item(m['id'], m['icon']);
+  final int id;
+  final String icon;
+}
+$load''',
+      'through an initializer': '''
+class Item {
+  Item.fromJson(Map<String, dynamic> json) : icon = json['icon'];
+  final String icon;
+}
+$load''',
+      'through json_serializable': '''
+class Item { Item({required this.icon}); final String icon; }
+Item _\$ItemFromJson(Map<String, dynamic> json) => \$checkedCreate('Item', json,
+  (\$checkedConvert) => Item(icon: \$checkedConvert('icon', (v) => v as String)),
+);
+$load''',
+      'through freezed': '''
+abstract class Item with _\$Item {
+  const factory Item({required String icon}) = _Item;
+}
+class _Item implements Item {
+  factory _Item.fromJson(Map<String, dynamic> json) => _Item(icon: json['icon']);
+}
+$load''',
+      'through a local variable': '''
+Widget build(Map<String, dynamic> response) {
+  final icon = response['icon'] as String;
+  return Image.asset(icon);
+}''',
+      'through a local variable and a model': '''
+class Item { Item({required this.icon}); final String icon; }
+Item parse(Map<String, dynamic> response) {
+  final icon = response['icon'] as String;
+  return Item(icon: icon);
+}
+$load''',
+      'through a pattern': '''
+Widget build(Object json) {
+  if (json case {'icon': final String icon}) return Image.asset(icon);
+  return Text('');
+}''',
+      'through await': '''
+Future<Widget> build() async {
+  final icon = await api.fetchIcon();
+  return Image.asset(icon);
+}''',
+      'through a snapshot': 'Widget build() => Image.asset(snapshot.data!);',
+      'through a widget': '''
+class AppIcon extends StatelessWidget {
+  const AppIcon(this.path, {super.key});
+  final String path;
+  Widget build(BuildContext context) => Image.asset(path);
+}
+Widget build(Map<String, dynamic> json) => AppIcon(json['icon']);''',
+      'through a stateful widget': '''
+class AppIcon extends StatefulWidget {
+  const AppIcon({required this.path});
+  final String path;
+}
+class _AppIconState extends State<AppIcon> {
+  Widget build(BuildContext context) => Image.asset(widget.path);
+}
+Widget build(Map<String, dynamic> json) => AppIcon(path: json['icon']);''',
+      'through two functions': '''
+Widget icon(String path) => Image.asset(path);
+Widget button({required String path}) => Button(icon(path));
+Widget build(Map<String, dynamic> json) => button(path: json['icon']);''',
+      'through a list': '''
+class Item {
+  Item.fromJson(Map<String, dynamic> json) : icons = json['icons'];
+  final List<String> icons;
+}
+Widget build(Item item) => Row([
+  for (final icon in item.icons) Image.asset(icon),
+]);''',
+      'through map': '''
+class Item {
+  Item.fromJson(Map<String, dynamic> json) : icons = json['icons'];
+  final List<String> icons;
+}
+Widget build(Item item) => Row(item.icons.map((i) => Image.asset(i)));''',
+    };
+    sources.forEach((name, code) {
+      test('protects assets: $name', () {
+        // The control is an image too, so it is just as uncertain, except
+        // where the code names it.
+        final report = scanProject(
+          createApp(
+            assets: ['assets/target.png', 'assets/sound.mp3'],
+            code: code,
+          ),
+        );
+        expect(statusesOf(report), {
+          'assets/target.png': uncertain,
+          'assets/sound.mp3': unused,
+        });
+        final evidence = report.assets
+            .firstWhere((asset) => asset.path == 'assets/target.png')
+            .evidence!;
+        expect(evidence.reason, contains('data that is read at run time'));
+        expect(evidence.file, 'lib/main.dart');
+      });
+    });
+
+    const harmless = {
+      'a field of another class': '''
+class User { User.fromJson(Map json) : image = json['image']; final String image; }
+class Page { const Page(this.image); final String image; }
+const pages = [Page('other/control.webp')];
+Widget build(int i) => Image.asset(pages[i].image);
+Widget item(Page page) => Image.asset(page.image);''',
+      'a constant called like a field': '''
+class Item { Item.fromJson(Map json) : icon = json['icon']; final String icon; }
+class Assets { static const icon = 'other/control.webp'; }
+Widget build() => Image.asset(Assets.icon);''',
+      'a map in the code': '''
+const icons = {'home': 'other/control.webp'};
+Widget build() => Image.asset(icons['home']!);''',
+      'a list of maps in the code': '''
+final items = [{'icon': 'other/control.webp'}];
+Widget build() => Row(items.map((item) => Image.asset(item['icon']!)));''',
+      'data that only chooses between assets': '''
+class Item { Item.fromJson(Map json) : type = json['type']; final String type; }
+Widget build(Item item) =>
+    Image.asset(item.type == 'a' ? 'other/control.webp' : iconFor(item.type));''',
+      'a widget that is only given names': '''
+class AppIcon extends StatelessWidget {
+  const AppIcon({required this.name, this.label});
+  final String name;
+  final String? label;
+  Widget build(BuildContext context) => Image.asset(name);
+}
+Widget build(Map json) => AppIcon(name: 'other/control.webp', label: json['name']);''',
+      'an image from the network': "var a = Image.network(json['icon']);",
+      'a member of something else': "var a = Text(json['icon']);",
+    };
+    harmless.forEach((name, code) {
+      test('is not confused with $name', () {
+        final report = scanProject(
+          createApp(assets: ['assets/target.png'], code: code),
+        );
+        expect(statusesOf(report), {'assets/target.png': unused});
+      });
+    });
+
+    test('does not stop at code that makes no sense', () {
+      for (final code in [
+        "f() { final a = m['k']; for (a in b; g(a);",
+        "f(a { Image.asset(a[); final b = m['k'] }",
+        '''
+class Item { Item(Map json) : icon = json['icon']; final String icon; }
+f(a) { for (a in b) {} for (b in a) {} return Image.asset(a.icon); }''',
+      ]) {
+        final root = createApp(assets: ['assets/target.png'], code: code);
+        expect(scanProject(root).problems, isEmpty);
+      }
+    });
+
+    test('only protects what the call can load', () {
+      final report = scanProject(
+        createApp(
+          assets: ['assets/a.png', 'assets/b.svg', 'assets/c.json'],
+          code: "var a = SvgPicture.asset(json['icon']);",
+        ),
+      );
+      expect(pathsOf(report, uncertain), ['assets/b.svg']);
+    });
+
+    test('protects everything that a bundle can load', () {
+      for (final bundle in ['rootBundle', 'DefaultAssetBundle.of(context)']) {
+        final report = scanProject(
+          createApp(
+            assets: ['assets/a.png', 'assets/b.bin'],
+            code: "var a = $bundle.loadString(json['file']);",
+          ),
+        );
+        expect(pathsOf(report, uncertain), ['assets/a.png', 'assets/b.bin']);
+      }
+    });
+
+    test('can be ignored', () {
+      final report = scanProject(
+        createApp(
+          assets: ['assets/target.png'],
+          code: "var a = Image.asset(json['icon']);",
+        ),
+        ignoreDynamic: ['lib/main.dart'],
+      );
+      expect(pathsOf(report, unused), ['assets/target.png']);
+    });
+
+    test('is certain if a saved response names it', () {
+      final report = scanProject(
+        createApp(
+          assets: ['assets/a.png', 'assets/b.png'],
+          code: "var a = Image.asset(json['icon']);",
+          files: {'test/fixtures/icons.json': '[{"icon": "assets/a.png"}]'},
+        ),
+        ignoreDynamic: ['lib/main.dart'],
+      );
+      expect(statusesOf(report), {
+        'assets/a.png': used,
+        'assets/b.png': unused,
+      });
+    });
+
+    test('does not matter in a test', () {
+      expectTarget(
+        unused,
+        '',
+        files: {'test/a_test.dart': "var a = Image.asset(json['icon']);"},
+      );
+    });
+  });
+
+  group('packages', () {
+    /// Creates an app next to a package with the given [files].
+    ScanReport scanWith(
+      Map<String, String> files, {
+      List<String> assets = const ['assets/i18n/en.bin', 'assets/b.png'],
+      String dependency = 'helper: ^1.0.0',
+      bool isResolved = true,
+    }) {
+      final root = createFiles({
+        'app/pubspec.yaml': pubspec([
+          'assets/',
+          'assets/i18n/',
+        ], extra: 'dependencies:\n  $dependency'),
+        'app/lib/main.dart': 'void main() {}',
+        for (final asset in assets) 'app/$asset': asset,
+        if (isResolved)
+          'app/.dart_tool/package_config.json':
+              '{"configVersion": 2, "packages": ['
+              '{"name": "helper", "rootUri": "../../cache/helper-1.0.0", '
+              '"packageUri": "lib/"}, '
+              '{"name": "app", "rootUri": "../", "packageUri": "lib/"}]}',
+        for (final MapEntry(:key, :value) in files.entries)
+          'cache/helper-1.0.0/$key': value,
+      });
+      return scanProject(p.join(root, 'app'));
+    }
+
+    void expectNamed(String code, List<String> expected) {
+      final report = scanWith({'lib/src/helper.dart': code});
+      expect(report.notes, isEmpty);
+      expect(pathsOf(report, uncertain), expected, reason: code);
+      expect(pathsOf(report, used), isEmpty);
+    }
+
+    test('protect the assets they name', () {
+      const path = ['assets/i18n/en.bin'];
+      expectNamed("const a = 'assets/i18n/en.bin';", path);
+      expectNamed("const a = 'assets/i18n';", path);
+      expectNamed("const a = 'assets/i18n/';", path);
+      expectNamed(r"f(l) => 'assets/i18n/$l.bin';", path);
+      expectNamed(r"f(l) => 'packages/app/assets/i18n/$l.bin';", path);
+      expectNamed(r"f(l) => 'assets/$l.png';", ['assets/b.png']);
+    });
+
+    test('are named as the reason', () {
+      final report = scanWith({
+        'lib/src/helper.dart': "\nconst a = 'assets/b.png';",
+      });
+      final evidence = report.withStatus(uncertain).single.evidence!;
+      expect(evidence.location, 'package:helper/src/helper.dart:2');
+    });
+
+    test('do not protect anything else', () {
+      expectNamed("// 'assets/b.png'", []);
+      expectNamed("const a = 'b.png';", []);
+      expectNamed("const a = 'assets/';", []);
+      expectNamed(r"f(name) => 'assets/$name';", []);
+      expectNamed("const a = 'packages/helper/assets/b.png';", []);
+      expectNamed("const a = 'https://example.com/assets/b.png';", []);
+    });
+
+    test('may have assets with the same name', () {
+      final report = scanWith({
+        'lib/helper.dart': "const a = 'assets/b.png';",
+        'assets/b.png': '',
+      });
+      expect(pathsOf(report, uncertain), isEmpty);
+    });
+
+    test('that are not there are mentioned', () {
+      expect(scanWith({}).notes.single, contains('helper'));
+      expect(
+        scanWith({}, isResolved: false).notes.single,
+        contains('flutter pub get'),
+      );
+      expect(
+        scanWith(
+          {},
+          isResolved: false,
+          dependency: 'flutter: {sdk: flutter}',
+        ).notes,
+        isEmpty,
+      );
+    });
+  });
+
   test('protects the target of a symbolic link', () {
     final root = createApp(
       assets: ['assets/a.png', 'assets/b.png', 'assets/c.png', 'icons/d.png'],
