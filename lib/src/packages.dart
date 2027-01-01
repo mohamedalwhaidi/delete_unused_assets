@@ -173,36 +173,42 @@ class PackageSearch {
 
   static final _leading = RegExp(r'^(?:\./|/)');
 
+  /// Whether the package in [root] has a file or folder of its own at [path].
+  static bool _has(String root, String path) {
+    try {
+      final type = FileSystemEntity.typeSync(
+        p.joinAll([root, ...path.split('/')]),
+      );
+      return type != FileSystemEntityType.notFound;
+    } on ArgumentError {
+      return false;
+    } on FileSystemException {
+      // Not every string is a valid path on Windows.
+      return false;
+    }
+  }
+
   Iterable<Candidate> _match(String root, DartLiteral literal) {
     final parts = [
       for (final part in literal.parts) part is TextPart ? part.text : null,
     ];
-    final own = 'packages/${project.name}/';
+    final scope = 'packages/${project.name}/';
     var head = parts.takeWhile((part) => part != null).join();
     final isComplete = !parts.contains(null);
-    final prefix = head.startsWith(own)
-        ? own.length
+    final prefix = head.startsWith(scope)
+        ? scope.length
         : _leading.firstMatch(head)?.end ?? 0;
     head = head.substring(prefix);
     if (head.isEmpty) return const [];
     final slash = head.lastIndexOf('/');
-    // A package that has such a folder means its own files.
-    if (slash > 0) {
-      final folder = p.join(
-        root,
-        p.joinAll(head.substring(0, slash).split('/')),
-      );
-      try {
-        if (Directory(folder).existsSync()) return const [];
-      } on ArgumentError {
-        return const [];
-      }
-    }
-
     // Code that deals with any asset, such as `'assets/$name'`, does not have
     // one of its own in mind.
     final known = parts.nonNulls.join().substring(prefix);
     if (known.indexOf('/') == known.length - 1) return const [];
+
+    // The package means its own files.
+    final own = isComplete || slash < 0 ? head : head.substring(0, slash);
+    if (_has(root, own)) return const [];
 
     final lower = head.toLowerCase();
     if (isComplete) {

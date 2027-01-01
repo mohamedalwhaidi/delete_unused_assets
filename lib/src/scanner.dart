@@ -454,6 +454,8 @@ class _Scanner {
       return !File(p.join(project.root, relative)).existsSync();
     } on ArgumentError {
       return false;
+    } on FileSystemException {
+      return false;
     }
   }
 

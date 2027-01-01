@@ -1241,6 +1241,17 @@ f(a) { for (a in b) {} for (b in a) {} return Image.asset(a.icon); }''',
       expect(pathsOf(report, uncertain), isEmpty);
     });
 
+    test('may have a folder of their own called assets', () {
+      final report = scanWith({
+        'lib/helper.dart': "const a = 'assets/i18n'; const b = 'assets/b.png';",
+        'assets/logo.png': '',
+      });
+      expect(pathsOf(report, uncertain), [
+        'assets/b.png',
+        'assets/i18n/en.bin',
+      ]);
+    });
+
     test('that are not there are mentioned', () {
       expect(scanWith({}).notes.single, contains('helper'));
       expect(
