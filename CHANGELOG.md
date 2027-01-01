@@ -1,3 +1,15 @@
+## 2.1.0
+
+- The license is now MIT. Earlier versions remain under AGPL-3.0.
+- Assets that are loaded by a path from decoded data, such as
+  `Image.asset(item.icon)` where `icon` was read from a server's JSON, are now
+  listed as "not sure" instead of "unused". The path is followed through models,
+  widgets, functions and variables.
+- Packages from pub.dev and Git are now searched too. If one of them loads an
+  asset or a folder by a name of its own, those assets are "not sure".
+- A note tells you if packages could not be searched because `flutter pub get`
+  has not been run.
+
 ## 2.0.0
 
 A rewrite. Version 1 moved every file it could not find by name, without

@@ -2,7 +2,7 @@ name: delete_un_used_assets
 description: >-
   Find the assets your Flutter project no longer uses and move them out safely.
   Reports first, never guesses, and every cleanup can be undone.
-version: 2.0.0
+version: 2.1.0
 repository: https://github.com/mohamedalwhaidi/delete_unused_assets
 issue_tracker: https://github.com/mohamedalwhaidi/delete_unused_assets/issues
 topics:

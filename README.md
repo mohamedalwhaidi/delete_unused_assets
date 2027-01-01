@@ -103,6 +103,16 @@ delete_un_used_assets:
 `ignore_dynamic` is for code such as `'$id.png'` that names an upload and not an
 asset. Without it, every PNG would be listed as "not sure".
 
+### If a server decides which assets are shown
+
+For code such as `Image.asset(item.icon)`, where `icon` comes from JSON, the tool
+cannot know the paths, so it lists every image as "not sure". To get a definite
+answer:
+
+1. Save a response that contains all the paths anywhere in the project, for
+   example as `test/fixtures/icons.json`. Assets named in it count as used.
+2. Add the Dart file that loads them to `ignore_dynamic`.
+
 ### Exit codes
 
 | Code | Meaning |
@@ -130,12 +140,13 @@ are one asset.
 Every text file in the project is then searched: Dart code, tests, native code,
 HTML, JSON and configuration such as `flutter_launcher_icons`. In a pub
 workspace or Melos repository, the other packages are searched too, and so are
-local path dependencies.
+local path dependencies. Packages from pub.dev and Git are searched for the
+paths of your assets, once `flutter pub get` has downloaded them.
 
 | An asset is | if |
 | --- | --- |
 | **used** | its name appears in a string or in a file that is not Dart. Comments in Dart do not count. |
-| **not sure** | it matches a string that is built at run time, its folder is named in the code, a symbolic link points to it, the code reads `AssetManifest`, or it is a font, a translation or a hidden file, which are often loaded without naming them. |
+| **not sure** | it matches a string that is built at run time, it is the kind of file that is loaded by a path from JSON or other data, a package you depend on names it, its folder is named in the code, a symbolic link points to it, the code reads `AssetManifest`, or it is a font, a translation or a hidden file, which are often loaded without naming them. |
 | **unused** | none of this is true. |
 
 Generated code such as [FlutterGen](https://pub.dev/packages/flutter_gen)'s
@@ -151,9 +162,11 @@ reported as unused. Private packages in a workspace are the exception.
 
 This tool reads code; it does not run it. Look at the list before you apply it.
 
-It can **miss a use**, and report an asset that is needed, if the complete path
-comes from outside of the project: from a server, a database, or a package on
-pub.dev that loads a file by a default name. Use `keep` for those.
+It can **miss a use**, and report an asset that is needed, if a path comes from
+data in a way it cannot follow. It recognizes lookups such as `json['icon']`,
+`prefs.getString('icon')` and `await`, and follows them by name through models,
+widgets and variables, but it does not know types. It also does not read the
+native code of packages. Use `keep` for assets like that.
 
 It can **miss an unused asset** if something only looks like a use. For example,
 `static const logo = 'assets/logo.png'` counts even if nobody reads `logo`,
@@ -194,4 +207,4 @@ dart format . && dart analyze && dart test
 
 ## License
 
-[AGPL-3.0](https://github.com/mohamedalwhaidi/delete_unused_assets/blob/main/LICENSE)
+[MIT](https://github.com/mohamedalwhaidi/delete_unused_assets/blob/main/LICENSE)
